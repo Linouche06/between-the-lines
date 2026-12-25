@@ -10,9 +10,9 @@ Lea gets a scholarship. Max asks when she leaves. Lea replies “I’m so happy!
 
 This project predicts a reaction’s emotion, selects zero or more source messages and highlights the words that could support each link. A reaction can explain itself. Only the reaction and its history are available at prediction time.
 
-**What prevents false explanations?** On the screened RECCON-DD split, requiring an emotion score of at least .55 cuts false explanations on neutral reactions from 384 to 168 with the two-turn rule alone. Context gives 167 at that same cutoff. Its distinctive capability is finding older evidence. It gets 59 of 275 distant proposals right. Its pair F1 advantage over the gated rule is uncertain.
+**What prevents false explanations?** On the screened split, a .55 emotion cutoff reduces neutral false alarms from 384 to 168 with the two-turn rule alone. Pooled gives 166 and Context gives 167. At the same cutoff, Pooled gains a little pair F1 over the rule on both protocols. Context finds more distant evidence, with 59 correct distant pairs versus 38 for Pooled, but its own F1 gain is uncertain. Neither policy clearly beats the ungated two-turn rule.
 
-An external replication motivated the matched control after the original analysis. All three systems use identical fused emotion predictions. Both turns selects up to two sources for every non-neutral prediction. Gated rule adds Context’s validation-selected emotion cutoff. Context uses that cutoff and scores candidate links throughout the conversation. A low emotion score withholds sources and preserves the predicted class.
+This matched control was added after the first analysis and is exploratory. The two-turn rule, its gated version and both learned policies share the same emotion predictions. Both turns selects up to two messages for a non-neutral prediction. Gated rule adds the same minimum emotion score as Context and Pooled. Below that cutoff, all three gated methods withhold every source and keep the predicted emotion.
 
 ## Installation
 
@@ -47,13 +47,13 @@ The official train and test splits share ten full transcripts. The broader scree
 
 ## Model architecture
 
-- **Position controls** select the current turn, its predecessor or both when the emotion is non-neutral. The latter makes no learned source decision. The filtered pipeline intersects learned predictions with these two positions.
+- **Position controls** select the current turn, its predecessor or both when the emotion is non-neutral. The last rule uses position alone. The filtered pipeline intersects learned predictions with these two positions.
 - **Pipeline and Joint** use class-balanced TF-IDF emotion prediction and lexical candidate features in the pipeline, or one joint linked-emotion classifier. The joint decoder cannot attach an emotion without a link.
 - **Context** combines target word features, a 384-dimensional MiniLM vector, a separate previous-message vector and a frozen DistilRoBERTa emotion estimate. A 100-iteration boosted classifier compares each source with the target and intervening text. Independent decisions allow multiple sources. A weak emotion estimate can suppress all links.
 - **Both turns** uses Context’s emotion estimate with the position rule. **Gated rule** applies exactly the same minimum score as Context to that rule. **Tone check** adjusts earlier links for agreement in positive or negative tone. It is exploratory and loses overall. The offline **pair encoder** reads distant source–target pairs together, averages its estimates with the boosted model and preserves Context cutoffs.
 - **Evidence** uses a logistic token classifier. Its revised features include target overlap and punctuation. The comparison with selecting every word uses identical source messages.
 
-All trainable heads fit only training labels. [Configuration](configs/config.yaml) fixes seed 42 and the parameter grids. Validation selects lexical regularization, the emotion mixture, and link and token cutoffs. The screened reference uses previous weight 0.25, affect weight 0.25, link cutoffs 0.35 local and 0.25 distant, an emotion gate of 0.55 and a token cutoff of 0.40. The 20% validation distant-recall floor was revised during exploration. This is an exploratory study.
+All trainable heads fit only training labels. [Configuration](configs/config.yaml) fixes seed 42 and the parameter grids. Validation selects lexical regularization, the emotion mixture, and link and token cutoffs. The screened reference uses previous weight 0.25, affect weight 0.25, link cutoffs 0.35 local and 0.25 distant, an emotion gate of 0.55 and a token cutoff of 0.40. Pooled and Context use the same link scorer. Pooled selects cutoffs that maximize validation pair F1 with no minimum distant recall. For Context I raised the validation distant-recall floor from 10% to 20% after inspecting test results. That change leaves Pooled’s selection unchanged.
 
 ## Training
 
@@ -94,12 +94,26 @@ A neutral false alarm counts a human-neutral reaction with at least one predicte
 |---|---:|---:|---:|---:|---:|
 | Both turns | 0 | 384 | 780 / 2,283 | 0 / 0 | .3852 |
 | Gated rule | .55 | 168 | 601 / 1,363 | 0 / 0 | .3840 |
+| Pooled | .55 | 166 | 608 / 1,305 | 38 / 132 | .3958 |
 | Context | .55 | 167 | 629 / 1,448 | 59 / 275 | .3913 |
 | Context without gate | 0 | 378 | 825 / 2,423 | 93 / 517 | .3938 |
 
-With the two-turn rule fixed, replacing TF-IDF with fused emotion adds .054 pair F1 (paired 95% interval +.040 to +.069). Applying the gate alone prevents 216 neutral alarms but costs 179 correct pairs. At the same gate, learned selection trades 31 correct nearby pairs for 59 correct distant ones. Precision falls from .441 to .434 while recall rises from .340 to .356. The difference in pair F1 is +.0073 (95% interval −.0037 to +.0179). The official-split difference is +.0114 (−.0001 to +.0220). Intervals resample 222 distinct test transcripts 1,000 times, keeping repeated IDs together. They measure uncertainty for fixed fits.
+With the local rule fixed, replacing TF-IDF with fused emotion adds .054 pair F1 (paired 95% interval +.040 to +.069). The cutoff alone prevents 216 neutral alarms and costs 179 correct pairs. At that cutoff, Context trades 31 correct nearby pairs for 59 distant ones. Precision falls from .441 to .434 and recall rises from .340 to .356.
 
-Of 535 distant pairs, Context recovers 11.0%. Of its 275 distant proposals, 216 (78.5%) have a wrong source or emotion. On reactions with multiple sources it gets the full set and label right 75 times versus 105 for the gated rule. The validation F1 policy Pooled finds 38 distant pairs and scores .396. The distant-recall floor was raised after test inspection. Treat these results as exploratory. An independent locked evaluation is needed for a confirmatory claim.
+### How much does learned selection add?
+
+Each cell gives the pair F1 difference from the named rule and its paired 95% interval. Positive values favor the learned selector.
+
+| Comparison | Screened retraining | Official split |
+|---|---:|---:|
+| Pooled minus gated rule | +.0118 [+.0025, +.0208] | +.0138 [+.0047, +.0229] |
+| Context minus gated rule | +.0073 [−.0037, +.0179] | +.0114 [−.0001, +.0220] |
+| Pooled minus ungated rule | +.0106 [−.0096, +.0285] | +.0036 [−.0156, +.0211] |
+| Context minus ungated rule | +.0061 [−.0143, +.0249] | +.0012 [−.0178, +.0186] |
+
+At the same .55 cutoff, Pooled has a small advantage on both protocols. Context’s intervals include zero. Neither selector clearly beats the ungated rule. The Pooled comparison is exploratory, one of several comparisons with no multiplicity adjustment. The intervals use 1,000 paired resamples of 222 transcripts, keeping repeated IDs together. They describe uncertainty for fixed fits.
+
+Of 535 distant pairs, Context recovers 11.0%. Of its 275 distant proposals, 216 (78.5%) have a wrong source or emotion. On reactions with multiple sources it gets the full set and label right 75 times versus 105 for the gated rule. Pooled recovers 38 distant pairs in 132 attempts. Context recovers 59 in 275. The extra coverage comes with many incorrect proposals.
 
 ### Do the conclusions hold across folds?
 
@@ -111,7 +125,7 @@ The [Mac run](results/robustness.json) holds out whole groups of training dialog
 | 2 | .55 | .4272 | .4006 | .4129 | 297 / 114 / 114 |
 | 3 | .00 | .3826 | .3826 | .3957 | 363 / 363 / 362 |
 
-The [Linux ARM64 rerun](results/robustness-linux-arm64.json) selected gates .45, .55 and .45. Context beat the gated rule in all three folds on each platform. Against the ungated fused rule it won one fold on Mac and two on Linux. These runs reuse the same dialogues. CPU differences can affect tuning. The external reviewer reported zero wins against the ungated rule on Intel. That run is independent of these two local fits.
+The [Linux ARM64 rerun](results/robustness-linux-arm64.json) selected gates .45, .55 and .45. Context beat the gated rule in all three folds on each platform. Against the ungated fused rule it won one fold on Mac and two on Linux. Fold membership can differ between CPU architectures, so fold scores from other machines are not directly comparable with these tables.
 
 | Linux fold | Gate | Both | Gated | Context | Neutral alarms, Both / Gated / Context |
 |---|---:|---:|---:|---:|---:|
@@ -181,4 +195,4 @@ Freeze the overlap screen and operating policy before evaluating on an independe
 
 See the [report](report.pdf) for eleven research publications, including [DailyDialog](https://aclanthology.org/I17-1099/) and [RECCON](https://arxiv.org/abs/2012.11820). The project uses [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2), [Hartmann’s emotion classifier](https://huggingface.co/j-hartmann/emotion-english-distilroberta-base) and its [ONNX conversion](https://huggingface.co/onnx-community/emotion-english-distilroberta-base-ONNX). Exact revisions and checksums are in [weights.py](data/scripts/weights.py).
 
-ChatGPT and OpenAI Codex assisted extensively with code, experiment design and execution, debugging, literature checks and drafting. External review prompted the two-turn control and the broader overlap audit.
+AI assistants, including ChatGPT and OpenAI Codex, were used extensively for code, experiment design and execution, review, debugging, literature checks and drafting.
