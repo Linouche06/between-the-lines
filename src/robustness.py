@@ -17,7 +17,7 @@ from src.inference import extract
 from src.preprocessing import load, tokens
 from src.selection import decode
 from src.splits import conversations, decontaminate
-from src.training import OUT, fit, rules
+from src.training import OUT, fit, matched_rule, rules
 
 
 def grouped(train: list, valid: list, vectors: dict, cfg: dict) -> list:
@@ -31,11 +31,17 @@ def grouped(train: list, valid: list, vectors: dict, cfg: dict) -> list:
         probs = context.probabilities(model["heads"]["best"], test, vectors)
         links = context.link_scores(model["ranker"], test, vectors)
         local = rules(test, context.labels(probs))
-        learned = decode(probs, links, model["policies"]["reach"])
+        policy = model["policies"]["reach"]
+        gated = matched_rule(test, probs, policy[2])
+        learned = decode(probs, links, policy)
+        alarms = {name: sum(e.emotion == "neutral" and bool(ids)
+                            for e, (_, ids) in zip(test, output, strict=True))
+                  for name, output in [("both", local), ("gated_rule", gated), ("context", learned)]}
         lexical = model["emotion"].predict([e.turns[-1][1] for e in test])
         row = dict(dialogues=[len(conversations(p)) for p in parts], turns=len(test),
                    lexical=pair_score(test, rules(test, lexical)), both=pair_score(test, local),
-                   context=pair_score(test, learned), policy=model["policies"]["reach"])
+                   gated_rule=pair_score(test, gated), neutral_alarms=alarms,
+                   context=pair_score(test, learned), policy=policy)
         print(row, flush=True)
         folds.append(row)
     return folds

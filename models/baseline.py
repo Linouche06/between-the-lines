@@ -1,4 +1,4 @@
-"""Three position heuristics share a text-only emotion classifier."""
+"""Position controls for lexical and neural emotion classifiers."""
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline, make_pipeline
@@ -26,3 +26,8 @@ def position(example: Example, emotion: str, offset: int) -> set[int]:
 def last_two(example: Example, emotion: str) -> set[int]:
     """Select both available local candidates without training a link classifier."""
     return position(example, emotion, 0) | position(example, emotion, 1)
+
+
+def gated_two(example: Example, emotion: str, confidence: float, gate: float) -> set[int]:
+    """Use the same inclusive emotion cutoff as Context before selecting local links."""
+    return last_two(example, emotion) if confidence >= gate else set()

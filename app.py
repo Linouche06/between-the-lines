@@ -100,7 +100,7 @@ mark {background:#bcf0df;color:#063834;border-radius:4px;padding:1px 2px}
 .gold mark {background:#ffe0a2;color:#55380c} .excluded {opacity:.52}
 </style><div class="eyebrow">CONVERSATION LAB &nbsp; / &nbsp; RECCON–DD</div>""")
 st.title("Between the Lines")
-st.write("Which message explains a reaction? Change the conversation and compare five answers.")
+st.write("Which message explains a reaction? Change the conversation and compare six answers.")
 if not MODEL.exists():
     st.error("Download the data and encoders, then run python train.py --demo-only.")
     st.stop()
@@ -127,8 +127,12 @@ with left:
                f"minimum emotion score {minimum:.2f}. Scores are uncalibrated.")
     if case and turns != case.turns:
         st.info("Edited example. The original annotations no longer apply.")
+    if example == "Scholarship":
+        st.caption("Compare Both turns, Gated rule and Context. The first two can only select the last "
+                   "two messages. Context can reach the original offer.")
     if example == "Cancelled venue":
-        st.caption("Watch how the polarity adjustment changes the menu and cancellation scores.")
+        st.caption("The menu is a distractor. Context may select it. Tone check can remove it, "
+                   "but lowers overall pair F1 on the screened test set.")
     if example == "Negation":
         st.caption("Compare the emotion estimates. A low score can suppress every source.")
 with right:
@@ -142,7 +146,7 @@ with right:
     st.subheader(output["emotion"].title() + (f"  ·  score {score:.2f}" if score is not None else ""))
     if output["emotion"] == "neutral":
         st.info("No link survived." if focus == "Joint" else "Neutral prediction suppresses all links.")
-    elif focus in ("Context", "Tone check") and score < minimum:
+    elif focus in ("Context", "Tone check", "Gated rule") and score < minimum:
         st.info(f"Emotion score {score:.3f} is below {minimum:.2f}. All sources are withheld, "
                 "even when individual link scores are high.")
     elif not output["spans"]:
@@ -167,18 +171,21 @@ with right:
                              "Cutoff": f"{cutoff:.2f}", "Decision": reason})
             st.dataframe(rows, hide_index=True, use_container_width=True)
     size = sum(p.stat().st_size for p in [MODEL, *Path("data").glob("*/model.onnx")])
-    st.caption(f"Five methods in {elapsed:.0f} ms · {size/1e6:.1f} MB of weights and fitted models. "
+    st.caption(f"Six methods in {elapsed:.0f} ms · {size/1e6:.1f} MB of weights and fitted models. "
                "Green shows estimated evidence. Greyed turns are inaccessible.")
     st.caption({"Context": "MiniLM and emotion features with a learned link scorer.",
                 "Tone check": "Experimental adjustment for similar positive or negative tone. Can fail on irony.",
                 "Both turns": "Same emotion as Context. Always select both local turns for an emotional label.",
+                "Gated rule": f"Same emotion and {minimum:.2f} cutoff as Context. Select both local turns "
+                              "when the reaction clears the gate. No link scores are used.",
                 "Pipeline": "Target-only TF-IDF, then a lexical link classifier.",
                 "Joint": "Strongest linked emotion wins. No surviving link means neutral."}[focus])
 
 st.divider()
 st.subheader("Compare predictions")
-columns = st.columns(len(names))
-for column, (name, result) in zip(columns, results.items()):
+columns = [col for _ in range(2) for col in st.columns(3)]
+for column, name in zip(columns, ["Both turns", "Gated rule", "Context", "Pipeline", "Joint", "Tone check"]):
+    result = results[name]
     with column.container(border=True):
         st.caption(name.upper())
         st.markdown(f"**{result['emotion'].title()}**")
@@ -196,6 +203,9 @@ with st.expander("Change one message and compare"):
                         format_func=lambda i: f"{i+1} · {turns[i][1][:50]}")
     suggestion = "They just withdrew that offer." if example == "Scholarship" and edit == 1 else turns[edit][1]
     replacement = st.text_input("Replacement text", suggestion, max_chars=5000, key=f"edit-{example}-{edit}")
+    if example == "Scholarship" and edit == 1 and replacement == suggestion:
+        st.caption("Contradiction test. The model may give the original offer a higher score after "
+                   "the withdrawal. Check whether the predicted emotion changes, too.")
     if replacement.strip() and replacement != turns[edit][1]:
         changed = turns[:target+1]
         changed[edit] = (changed[edit][0], replacement.strip())
