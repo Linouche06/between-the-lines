@@ -5,28 +5,25 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Train and run tests in Docker
+      - name: Build clean demo and run unit tests
         run: docker build -t nlp-project .
       - name: Verify Streamlit health
         run: |
           docker run -d --name demo -p 127.0.0.1:8501:8501 nlp-project
           curl --retry 15 --retry-delay 2 --retry-all-errors -fsS http://127.0.0.1:8501/_stcore/health
-      - name: Run full experiment
+          docker stop demo
+      - name: Train both protocols and verify numerical results
         run: |
-          docker run --name experiment nlp-project python train.py
+          docker run --no-healthcheck --name experiment -v "$PWD/results:/app/results:ro" nlp-project \
+            sh -c 'python train.py && python tests/check_results.py'
           docker cp experiment:/app/data/processed/results.json results.json
-      - name: Save the tested revision and scores
-        run: git bundle create source.bundle HEAD refs/heads/main
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: experiment
-          retention-days: 3
-          path: |
-            results.json
-            source.bundle
+          retention-days: 30
+          path: results.json

@@ -1,0 +1,4 @@
+-r requirements.txt
+jupyterlab==4.4.9
+nbconvert==7.16.6
+ipykernel==6.29.5
