@@ -45,6 +45,40 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(m["gap_counts"][2], [1, 1, 1])
         self.assertEqual([e["category"] for e in errors], ["misplaced evidence", "wrong emotion"])
 
+    def test_same_transcript(self) -> None:
+        """Two distinct IDs with matching transcripts form one bootstrap unit."""
+        turns = parse("A: Oh!")
+        a = Example("x", turns, "surprise", {0: {0}})
+        b = Example("y", turns, "surprise", {0: {0}})
+        with patch("src.evaluation.extract", return_value={0: {0}}):
+            _, counts, _ = evaluate([a, b], [("surprise", {0}), ("fear", {0})], None)
+        self.assertEqual(counts.tolist(), [[1, 2, 2]])
+        with self.assertRaises(ValueError):
+            evaluate([a, b], [("neutral", set())], None)
+
+    def test_reused_source(self) -> None:
+        """A fitted tagger can select different evidence for the same source."""
+        from src.inference import extract
+        model = joblib.load("models/pipeline.joblib")
+        rows = [e for e in load("test") if e.dialogue == "te_935" and len(e.turns) in (5, 7)]
+        self.assertEqual(len(rows), 2)
+        for name, same in [("spans", True), ("conditioned", False)]:
+            a, b = [extract(model[name], e, {2}) for e in rows]
+            self.assertEqual(a == b, same)
+
+    def test_short_filter(self) -> None:
+        """On the lexical model, cropping preserves every surviving local link score."""
+        from src.robustness import link_predictions
+        from src.inference import predict
+        model = joblib.load("models/pipeline.joblib")
+        turns = parse("A: I got in!\nB: Where?\nA: I'm so happy!")
+        full = predict(model, turns)
+        short = predict(model, turns[-2:])
+        np.testing.assert_allclose(full["links"][-2:], short["links"])
+        output = link_predictions([Example("id", turns)], [(full["emotion"], full["links"])],
+                                  "short", model["threshold"])
+        self.assertEqual(output[0][1], {i + 1 for i in short["spans"]})
+
     def test_empty_evidence(self) -> None:
         """A correct emotional abstention has no false positive and no pair reward."""
         e = Example("a", parse("A: Hmm"), "sadness", latent=True)

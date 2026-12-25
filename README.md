@@ -60,6 +60,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
 python train.py --config configs/config.yaml
 python -m unittest discover -s tests -v
 python tests/check_results.py
+python -m src.robustness
 ```
 
 For the app alone, use `python train.py --demo-only` after downloading the assets. This fits the screened demo models and skips the offline pair encoder and full evaluation. The complete run writes `models/pipeline.joblib`, cached features, categorized errors and `data/processed/results.json`. Only load a model you trained or trust.
@@ -84,7 +85,17 @@ Pair F1 requires the correct emotion and source. Cause F1 ignores emotion. Token
 
 **What improves?** With the rule held fixed, the fused emotion model gains .054 pair F1 over TF-IDF. The paired 95% interval is +.040 to +.069. With the emotion head held fixed, Context gains .006 over Both, with an interval from −.014 to +.025. Intervals use 1,000 paired resamples of 222 distinct test transcripts, keeping repeated IDs together.
 
-**What does that cost?** Context finds 59 of 535 distant pairs and gives 167 neutral messages false explanations, down from 384. It recovers 151 fewer correct pairs overall than the matched rule. The revised highlighter reaches .347 token F1 versus .342 for all words on the same selected sources. Only 25 of 1,075 explicit targets match the label, sources and every token.
+**Does it replicate within training?** The [supplementary run](results/robustness.json) holds out dialogue groups in three folds, repeats overlap screening, refits on the remainder and selects on the dedicated validation split. Both with fused emotions beats Both with TF-IDF in all three folds. Context beats the fused rule in one. This uses the same corpus and is exploratory.
+
+| Held-out fold | Reactions | Both with TF-IDF | Both with fused emotion | Context |
+|---|---:|---:|---:|---:|
+| 1 | 2,449 | .387 | .428 | .412 |
+| 2 | 2,446 | .376 | .427 | .413 |
+| 3 | 2,446 | .369 | .383 | .396 |
+
+The supplementary command also retunes link regularization separately, compares six distance windows at four emotion gates and bootstraps word selection with the correct sources supplied. Run it after full training. Its output goes to `data/processed/robustness.json`. The separately tuned filtered pipeline gets .311. The validation-selected window returns the two local positions above an emotion score of .55 and gets .384 with fused emotions.
+
+**What does that cost?** Context finds 59 of 535 distant pairs and gives 167 neutral messages false explanations, down from 384. It recovers 151 fewer correct pairs overall than the matched rule. The revised highlighter reaches .347 token F1 versus .342 for all words on the same selected sources. With gold sources, the gain over all words is .0143 (paired 95% interval +.0087 to +.0203). Only 25 of 1,075 explicit targets match the label, sources and every token.
 
 **Separate published task.** On RECCON’s 7,224 Fold 1 binary rows with the emotion supplied, the position rule gets 64.12 positive F1. [Poria et al., p. 16](https://arxiv.org/pdf/2012.11820#page=16) report 64.28 for contextual RoBERTa Base. These scores use a different unit of evaluation from end-to-end pair F1.
 
