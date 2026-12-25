@@ -85,13 +85,15 @@ Pair F1 requires the correct emotion and source. Cause F1 ignores emotion. Token
 
 **What improves?** With the rule held fixed, the fused emotion model gains .054 pair F1 over TF-IDF. The paired 95% interval is +.040 to +.069. With the emotion head held fixed, Context gains .006 over Both, with an interval from −.014 to +.025. Intervals use 1,000 paired resamples of 222 distinct test transcripts, keeping repeated IDs together.
 
-**Does it replicate within training?** The [supplementary run](results/robustness.json) holds out dialogue groups in three folds, repeats overlap screening, refits on the remainder and selects on the dedicated validation split. Both with fused emotions beats Both with TF-IDF in all three folds. Context beats the fused rule in one. This uses the same corpus and is exploratory.
+**Does it replicate within training?** The [supplementary run](results/robustness.json) holds out dialogue groups in three folds, repeats overlap screening, refits on the remainder and selects on the dedicated validation split. Both with fused emotions beats Both with TF-IDF in all three folds. Context beats the fused rule in one fold in the macOS reference. This uses the same corpus and is exploratory.
 
 | Held-out fold | Reactions | Both with TF-IDF | Both with fused emotion | Context |
 |---|---:|---:|---:|---:|
 | 1 | 2,449 | .387 | .428 | .412 |
 | 2 | 2,446 | .376 | .427 | .413 |
 | 3 | 2,446 | .369 | .383 | .396 |
+
+The [Linux ARM64 Docker rerun](results/robustness-linux-arm64.json) changes the selected thresholds. Its three fused-rule scores are .429, .427 and .431. Context scores .462, .422 and .445, winning two of the three folds. The emotion improvement survives all six comparisons. The ranking of the selectors is unstable. These are two executions on the same three folds, so they do not constitute six independent samples.
 
 The supplementary command also retunes link regularization separately, compares six distance windows at four emotion gates and bootstraps word selection with the correct sources supplied. Run it after full training. Its output goes to `data/processed/robustness.json`. The separately tuned filtered pipeline gets .311. The validation-selected window returns the two local positions above an emotion score of .55 and gets .384 with fused emotions.
 
