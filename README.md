@@ -1,30 +1,37 @@
 # Between the Lines
 
-[Technical report](report.pdf) · [Analysis notebook](notebooks/analysis.ipynb)
+**Lina Oumhand · NLP · Option 9 — Emotion cause detection**
+
+[Technical report](report.pdf) · [Exploration](notebooks/exploration.ipynb) · [Analysis](notebooks/analysis.ipynb) · [Reference results](results/reference.json) · [Builds](https://github.com/Linouche06/between-the-lines/actions)
 
 ## Overview
 
-How far back should a model look to explain a reaction? In a conversation about a scholarship, “I'm so happy!” might refer to an offer two messages ago. A recent question about travel dates could distract the model.
+Lea gets a scholarship. Max asks when she leaves. Lea replies “I’m so happy!” Which message explains the reaction? A simple rule that always selects the last two messages will miss the offer.
 
-This project predicts the emotion of a selected message, links it to one or more possible causes and highlights the relevant words. It uses English dialogue from RECCON-DD. Each prediction can use the reaction itself and messages that precede it.
+This project predicts a reaction’s emotion, selects zero or more source messages and highlights the words that could support each link. A reaction can explain itself. Only the reaction and its history are available at prediction time.
 
-The central experiment compares the full history with a two-message window. The short window improves overall pair F1 but loses all access to 535 distant links. In the demo, change the available history to see this trade-off for yourself.
+On RECCON-DD, the two-message rule beats the original learned selector. I test whether pretrained representations improve the emotion estimate, whether a learned selector finds earlier evidence, and how much the result changes once repeated conversations are removed from training. The demo lets you edit a message and inspect all three decisions.
 
 ## Installation
 
-Use Python 3.12 and a CPU. Run commands from the repository root.
+Use Python 3.12 on CPU. Run commands from the repository root. For a container-only setup, skip to [Docker](#docker).
 
 ```bash
 git clone https://github.com/Linouche06/between-the-lines.git
 cd between-the-lines
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 ## Dataset
 
-Download the three original [RECCON](https://github.com/declare-lab/RECCON/tree/main/data/original_annotation) splits with `python data/scripts/download.py`. The script verifies their checksums. The raw dialogues and trained models stay local.
+```bash
+python data/scripts/download.py
+python data/scripts/weights.py
+```
+
+The scripts check SHA-256 digests for the [RECCON-DD annotations](https://github.com/declare-lab/RECCON/tree/579ea8a726f6705f7a3a02f7535b8f5595ec35aa/data), the separate Fold 1 classification file, and both frozen ONNX models and tokenizers. The first run needs internet access. Verified copies are reused. Check the upstream terms before redistributing data or weights.
 
 | Split | Dialogues | Turns | Cause links | Neutral | Happiness | Surprise | Anger | Sadness | Disgust | Fear |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -32,87 +39,109 @@ Download the three original [RECCON](https://github.com/declare-lab/RECCON/tree/
 | Validation | 47 | 493 | 328 | 293 | 127 | 18 | 26 | 23 | 2 | 4 |
 | Test | 225 | 2,405 | 1,767 | 1,306 | 677 | 100 | 149 | 116 | 32 | 25 |
 
-The loader merges spelling variants and maps excited to happiness. It preserves neutral turns, ignores 403 latent evidence markers and excludes two references to future messages. Multiple spans in a single source turn count as one link. Offsets use the first case-insensitive match for each annotated phrase.
+The loader normalizes label variants, merges spans on the same source and retains neutral reactions. It flags latent evidence, excludes two future references and maps the first case-insensitive occurrence of each phrase to intersecting tokens. Repeated phrases can be ambiguous.
 
-## Model Architecture
+The official train and test splits share ten full transcripts. The broader screen flags 27 test dialogues by also matching at least half the messages of ten or more characters anywhere in training, ignoring case and surrounding whitespace. This can include stock phrases. The main fit removes supporting conversations from earlier splits and collapses exact repeats within training and validation. This leaves 751 training dialogues and 46 validation dialogues. All 225 test IDs stay in place. The code also evaluates dropping affected test IDs without refitting.
 
-- Both baselines use a TF-IDF unigram and bigram emotion classifier. They select either the current message or its predecessor for non-neutral predictions.
-- The pipeline trains a binary logistic regression on emotional targets using the gold emotion during training and the predicted emotion at inference. Features include word overlap, speaker identity relative to the target, length, distance and words in each message.
-- The joint classifier predicts one of six linked emotions or no link for each candidate. It uses the strongest emotional link to choose the reaction label and predicts neutral if all scores fall below threshold. This makes latent emotions difficult.
-- A shared token classifier uses word identity, adjacent words, position and whether the source is the reaction. At inference it runs only on selected messages.
+## Model architecture
 
-Validation macro F1 for C = 0.5, 2 and 8 was 0.442, 0.450 and 0.443. We use C = 2 for emotion and link classifiers. Thresholds maximize validation pair F1 over five values from 0.25 to 0.65. The pipeline selected 0.35 and the joint model selected 0.25. The token classifier uses C = 1.
+- **Position controls** select the current turn, its predecessor or both when the emotion is non-neutral. The latter makes no learned source decision. The filtered pipeline intersects learned predictions with these two positions.
+- **Pipeline and Joint** use class-balanced TF-IDF emotion prediction and lexical candidate features in the pipeline, or one joint linked-emotion classifier. The joint decoder cannot attach an emotion without a link.
+- **Context** combines target word features, a 384-dimensional MiniLM vector, a separate previous-message vector and a frozen DistilRoBERTa emotion estimate. A 100-iteration boosted classifier compares each source with the target and intervening text. Independent decisions allow multiple sources. A weak emotion estimate can suppress all links.
+- **Both turns** uses Context’s emotion estimate with the position rule. **Tone check** adjusts earlier links for agreement in positive or negative tone. It is exploratory and loses overall. The offline **pair encoder** reads distant source–target pairs together, averages its estimates with the boosted model and preserves Context cutoffs.
+- **Evidence** uses a logistic token classifier. Its revised features include target overlap and punctuation. The comparison with selecting every word uses identical source messages.
+
+All trainable heads fit only training labels. [Configuration](configs/config.yaml) fixes seed 42 and the parameter grids. Validation selects lexical regularization, the emotion mixture, and link and token cutoffs. The screened reference uses previous weight 0.25, affect weight 0.25, link cutoffs 0.35 local and 0.25 distant, an emotion gate of 0.55 and a token cutoff of 0.40. The 20% validation distant-recall floor was revised during exploration. This is an exploratory study.
 
 ## Training
 
 ```bash
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
 python train.py --config configs/config.yaml
 python -m unittest discover -s tests -v
+python tests/check_results.py
 ```
 
-Use `python train.py --demo-only` to fit just the interactive pipeline. The full run writes the trained pipeline to `models/pipeline.joblib` and the metrics and categorized errors to `data/processed/`. The two notebooks can be opened in Jupyter with the project environment.
+For the app alone, use `python train.py --demo-only` after downloading the assets. This fits the screened demo models and skips the offline pair encoder and full evaluation. The complete run writes `models/pipeline.joblib`, cached features, categorized errors and `data/processed/results.json`. Only load a model you trained or trust.
+
+Both notebooks include executed outputs. After the data steps, install the optional notebook environment with `python -m pip install -r requirements-notebooks.txt` and run `jupyter lab`. The analysis notebook reads local results if present and otherwise uses the reference. Individual error inspection requires full training.
 
 ## Evaluation
 
-Emotion macro F1 gives rare classes equal weight. Cause F1 measures turn selection across all reactions. Pair F1 also requires the correct emotion. Token F1 counts matching positions in the same source and target. Distance-weighted cause F1 assigns each link weight min(3, gap + 1). All except emotion F1 use micro counts.
+Pair F1 requires the correct emotion and source. Cause F1 ignores emotion. Token F1 compares positions in a given source and reaction. Distant means at least two turns back. All F1 measures below use micro counts except emotion macro F1. The last column alone uses the official training split.
 
-| Method | Emotion | Cause | Pair | Token | Distance-weighted | Recall 2+ turns back |
+| System | Emotion | Pair precision | Pair recall | Pair F1 | Distant pair recall | Official pair F1 |
 |---|---:|---:|---:|---:|---:|---:|
-| Current | .454 | .311 | .253 | .259 | .201 | .000 |
-| Previous | .454 | .302 | .262 | .270 | .309 | .000 |
-| Pipeline | .454 | .390 | .330 | .310 | .330 | .150 |
-| Last two turns | .454 | .415 | .352 | .349 | .354 | .000 |
-| Joint | .412 | .386 | .333 | .304 | .328 | .157 |
-| Without speaker flag | .454 | .390 | .330 | .310 | .330 | .150 |
-| Without gap feature | .454 | .306 | .258 | .246 | .229 | .159 |
-| Without source word indicators | .454 | .402 | .340 | .328 | .344 | .077 |
+| TF-IDF pipeline | .329 | .265 | .347 | .300 | .084 | .330 |
+| Filtered pipeline | .329 | .314 | .321 | .317 | .000 | .351 |
+| Joint | .270 | .291 | .355 | .320 | .103 | .333 |
+| Both with TF-IDF | .329 | .284 | .396 | .331 | .000 | .367 |
+| Both with TF-IDF and MiniLM | .370 | .311 | .424 | .359 | .000 | .378 |
+| Both with fused emotion | .429 | .342 | .441 | .385 | .000 | .405 |
+| Context | .429 | .434 | .356 | .391 | .110 | .406 |
+| Pooled F1 selection | .429 | .466 | .344 | .396 | .071 | .408 |
+| Distant pair encoder | .429 | .420 | .354 | .384 | .105 | .401 |
 
-The last-two condition filters pipeline links by distance at inference. Pair F1 increases by .0215, with a paired 95% bootstrap interval of [.0087, .0340] across 1,000 resamples of 225 dialogues. The joint model's small advantage over the pipeline is inconclusive. Removing the gap feature costs .072 pair F1. Removing source words leaves overlap and length available but roughly halves distant recall.
+**What improves?** With the rule held fixed, the fused emotion model gains .054 pair F1 over TF-IDF. The paired 95% interval is +.040 to +.069. With the emotion head held fixed, Context gains .006 over Both, with an interval from −.014 to +.025. Intervals use 1,000 paired resamples of 222 distinct test transcripts, keeping repeated IDs together.
 
-Among 1,517 pipeline failures, the first applicable category was wrong emotion (892), misplaced evidence (137), missing evidence (139), extra evidence (208) or token boundary disagreement (141). This ordering hides some downstream errors. The analysis notebook includes examples, a check for repeated conversations and a diagnostic that supplies the true emotion. Removing ten test dialogues seen in training lowers pair F1 from .330 to .320. Supplying true emotions on the full test split raises it to .574.
+**What does that cost?** Context finds 59 of 535 distant pairs and gives 167 neutral messages false explanations, down from 384. It recovers 151 fewer correct pairs overall than the matched rule. The revised highlighter reaches .347 token F1 versus .342 for all words on the same selected sources. Only 25 of 1,075 explicit targets match the label, sources and every token.
+
+**Separate published task.** On RECCON’s 7,224 Fold 1 binary rows with the emotion supplied, the position rule gets 64.12 positive F1. [Poria et al., p. 16](https://arxiv.org/pdf/2012.11820#page=16) report 64.28 for contextual RoBERTa Base. These scores use a different unit of evaluation from end-to-end pair F1.
+
+The reference comes from an Apple silicon Mac. CPU kernels and quantized inference can change scores and selected policies. The verification script checks immutable counts, both protocols and score tolerances. The workflow stores its own full run as a downloadable artifact. Use counts and scores from a single fit.
 
 ## Demo
 
 ```bash
-streamlit run app.py
+streamlit run app.py --server.address=127.0.0.1 --browser.gatherUsageStats=false
 ```
 
-Open [localhost:8501](http://localhost:8501). Try Scholarship with full history and then just the last two turns. A difficult case shows a confident-looking link can point to an unrelated message. Scores are model estimates. The app processes inputs in memory.
+Open [localhost](http://127.0.0.1:8501). Enter 1–40 English messages, each on a new line in `Name: message` form. The app accepts at most 5,000 characters. Inference runs locally.
+
+1. Start with **Scholarship**. Compare Context and Both turns, then restrict the available history. Cropping recomputes predictions. It differs from filtering the original links.
+2. Restore full history. Expand **Change one message and compare** and select message 2. Inspect how withdrawing the offer changes the earlier link score.
+3. Try **Cancelled venue** and **Negation**. Compare Pipeline, Context and Tone check. Context may still select the menu on some CPUs. Tone check can suppress it but hurts aggregate F1.
+4. Choose **Watch · annotated** and compare reactions 2–4. Green marks predicted evidence. Amber marks human annotations. Editing the original transcript hides the reference. Changing the threshold is an interactive sensitivity test. Reset it to zero for the fitted policy.
+
+Scores are uncalibrated. Highlights estimate annotated words and cannot establish intent. Use fictional or consented conversations.
 
 ## Docker
 
 ```bash
 docker build -t nlp-project .
-docker run --rm -p 8501:8501 nlp-project
+docker run --rm -p 127.0.0.1:8501:8501 nlp-project
 ```
 
-Building downloads the data, fits the demo models and runs the tests. To reproduce the comparison inside the image, run `docker run --rm nlp-project python train.py`.
+The build verifies or downloads the files, trains the demo and runs the test suite. Open [localhost](http://127.0.0.1:8501). To run the full evaluation in a second terminal and keep its scores, use a fresh container name.
 
-## Project Structure
+```bash
+docker run --name btl-eval --no-healthcheck -v "$PWD/results:/app/results:ro" nlp-project sh -c 'python train.py && python tests/check_results.py'
+docker cp btl-eval:/app/data/processed/results.json ./docker-results.json
+docker rm btl-eval
+```
+
+## Repository structure
 
 ```text
-data/          raw/  processed/  scripts/download.py
-models/        baseline.py  advanced.py  utils.py
-src/           preprocessing.py  training.py  evaluation.py  inference.py
-notebooks/     exploration.ipynb  analysis.ipynb
-configs/       config.yaml
-tests/         test_model.py
-train.py       experiment entry point
-app.py         Streamlit demo
-Dockerfile     CPU build
-requirements.txt
-README.md
-report.pdf     technical report and error analysis
+data/scripts/    Verified dataset and weight downloads
+models/          Lexical models, encoders, source and evidence features
+src/             Data preparation, split checks, tuning, training, inference and metrics
+configs/         Experiment settings
+notebooks/       Executed exploration and analysis
+tests/           Unit, integration, interface and numerical checks
+results/         Reproducible reference metrics, counts and validation grids
+train.py         Command-line entry point
+app.py           Streamlit demo
+Dockerfile       CPU training and demo environment
+report.pdf       Methods, results, limitations and error analysis
 ```
 
-## Future Work
+## Future work
 
-Test a contextual emotion encoder and compare per-emotion recall on a second dialogue corpus. Add a separate latent-cause class and evaluate how often the system should abstain. The seven labels simplify mixed reactions and the training data contain only 45 examples of fear.
+Freeze the overlap screen and operating policy before evaluating on an independent corpus. Compare complete source sets and false alarms in a blinded reader study. Distinguish implicit causes from abstention. Multilabel feelings and real-world intent remain outside this experiment.
 
 ## References
 
-- Poria et al. (2021). [Recognizing Emotion Cause in Conversations](https://arxiv.org/abs/2012.11820). RECCON annotations and task definition.
-- Li et al. (2017). [DailyDialog](https://aclanthology.org/I17-1099/). Source conversations.
-- [scikit-learn](https://scikit-learn.org/) and [Streamlit](https://streamlit.io/). Model and interface libraries.
+See the [report](report.pdf) for eleven research publications, including [DailyDialog](https://aclanthology.org/I17-1099/) and [RECCON](https://arxiv.org/abs/2012.11820). The project uses [MiniLM](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2), [Hartmann’s emotion classifier](https://huggingface.co/j-hartmann/emotion-english-distilroberta-base) and its [ONNX conversion](https://huggingface.co/onnx-community/emotion-english-distilroberta-base-ONNX). Exact revisions and checksums are in [weights.py](data/scripts/weights.py).
 
-Codex assisted with implementation, experiments and documentation.
+ChatGPT and OpenAI Codex assisted extensively with code, experiment design and execution, debugging, literature checks and drafting. External review prompted the two-turn control and the broader overlap audit.
