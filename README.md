@@ -1,5 +1,7 @@
 # Between the Lines
 
+[Technical report](report.pdf) · [Analysis notebook](notebooks/analysis.ipynb)
+
 ## Overview
 
 How far back should a model look to explain a reaction? In a conversation about a scholarship, “I'm so happy!” might refer to an offer two messages ago. A recent question about travel dates could distract the model.
@@ -67,7 +69,7 @@ Emotion macro F1 gives rare classes equal weight. Cause F1 measures turn selecti
 
 The last-two condition filters pipeline links by distance at inference. Pair F1 increases by .0215, with a paired 95% bootstrap interval of [.0087, .0340] across 1,000 resamples of 225 dialogues. The joint model's small advantage over the pipeline is inconclusive. Removing the gap feature costs .072 pair F1. Removing source words leaves overlap and length available but roughly halves distant recall.
 
-Among 1,517 pipeline failures, the first applicable category was wrong emotion (892), misplaced evidence (137), missing evidence (139), extra evidence (208) or token boundary disagreement (141). This ordering hides some downstream errors. See the analysis notebook for examples.
+Among 1,517 pipeline failures, the first applicable category was wrong emotion (892), misplaced evidence (137), missing evidence (139), extra evidence (208) or token boundary disagreement (141). This ordering hides some downstream errors. The analysis notebook includes examples, a check for repeated conversations and a diagnostic that supplies the true emotion. Removing ten test dialogues seen in training lowers pair F1 from .330 to .320. Supplying true emotions on the full test split raises it to .574.
 
 ## Demo
 
@@ -100,6 +102,7 @@ app.py         Streamlit demo
 Dockerfile     CPU build
 requirements.txt
 README.md
+report.pdf     technical report and error analysis
 ```
 
 ## Future Work
