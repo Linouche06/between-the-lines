@@ -1,0 +1,18 @@
+name: Docker and demo
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Train and run tests in Docker
+        run: docker build -t nlp-project .
+      - name: Verify Streamlit health
+        run: |
+          docker run -d --name demo -p 127.0.0.1:8501:8501 nlp-project
+          curl --retry 15 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:8501/_stcore/health
+      - name: Run full experiment
+        run: docker run --rm nlp-project python train.py
