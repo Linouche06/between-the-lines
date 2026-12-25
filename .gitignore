@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+.env
+.ipynb_checkpoints/
+data/raw/*.json
+data/processed/*
+!data/processed/.gitkeep
+models/*.joblib
