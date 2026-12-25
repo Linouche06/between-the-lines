@@ -36,7 +36,7 @@ def predict(bundle: dict, turns: list[Turn]) -> dict:
 def compare(bundle: dict, turns: list[Turn], offset: float = 0.0) -> dict:
     """Run the same clean models used in the benchmark. No gold input is accepted."""
     from models import context
-    from models.baseline import last_two
+    from models.baseline import gated_two, last_two
     from models.encoder import embeddings
 
     e = Example("live", turns)
@@ -53,6 +53,9 @@ def compare(bundle: dict, turns: list[Turn], offset: float = 0.0) -> dict:
                              spans=extract(bundle["conditioned"], e, chosen))
     results["Both turns"] = dict(emotion=label, confidence=confidence, links=None,
                                  spans=extract(bundle["conditioned"], e, last_two(e, label)))
+    local = gated_two(e, label, confidence, minimum)
+    results["Gated rule"] = dict(emotion=label, confidence=confidence, links=None,
+                                 spans=extract(bundle["conditioned"], e, local))
     results["Pipeline"] = predict(bundle, turns)
     joint, cutoff = bundle["joint"]
     mood, values = scores(joint, [e], [label], "joint")[0]

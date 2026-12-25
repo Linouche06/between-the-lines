@@ -9,6 +9,12 @@
       "turns": 2449,
       "lexical": 0.3871516698574771,
       "both": 0.4283254412397762,
+      "gated_rule": 0.4035752979414951,
+      "neutral_alarms": {
+        "both": 296,
+        "gated_rule": 113,
+        "context": 113
+      },
       "context": 0.41199538638985006,
       "policy": [
         0.25,
@@ -25,6 +31,12 @@
       "turns": 2446,
       "lexical": 0.37561708521141873,
       "both": 0.4272138228941685,
+      "gated_rule": 0.40055020632737276,
+      "neutral_alarms": {
+        "both": 297,
+        "gated_rule": 114,
+        "context": 114
+      },
       "context": 0.4128547970912503,
       "policy": [
         0.25,
@@ -41,6 +53,12 @@
       "turns": 2446,
       "lexical": 0.36940382452193476,
       "both": 0.382648401826484,
+      "gated_rule": 0.382648401826484,
+      "neutral_alarms": {
+        "both": 363,
+        "gated_rule": 363,
+        "context": 362
+      },
       "context": 0.39569498511564005,
       "policy": [
         0.25,

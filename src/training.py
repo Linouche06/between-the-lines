@@ -10,7 +10,7 @@ from sklearn.metrics import f1_score
 
 from models import context
 from models.advanced import fit_spans, scores, select
-from models.baseline import last_two, position
+from models.baseline import gated_two, last_two, position
 from models.encoder import embeddings, pair_vectors
 from src.evaluation import evaluate, paired_interval, pair_score
 from src.preprocessing import load
@@ -55,6 +55,12 @@ def rules(rows: list, labels: list) -> list:
     return [(str(y), last_two(e, y)) for e, y in zip(rows, labels, strict=True)]
 
 
+def matched_rule(rows: list, probs, gate: float) -> list:
+    """Keep the learned emotion and abstention policy fixed while replacing link scores."""
+    return [(label, gated_two(e, label, score, gate))
+            for e, label, score in zip(rows, context.labels(probs), probs.max(axis=1), strict=True)]
+
+
 def predict_all(model: dict, rows: list, vectors: dict, pairs: dict, cfg: dict) -> tuple:
     """Separate validation choices, test comparisons and supplied-label diagnostics."""
     target = model["emotion"].predict([e.turns[-1][1] for e in rows])
@@ -78,8 +84,9 @@ def predict_all(model: dict, rows: list, vectors: dict, pairs: dict, cfg: dict) 
         pred[name + "_rule"] = rules(rows, context.labels(probs))
         pred[name + "_reach"] = decode(probs, links, model["policies"]["reach"])
         if name == "best":
-            near, far, _ = model["policies"]["reach"]
+            near, far, gate = model["policies"]["reach"]
             pred["no_abstention"] = decode(probs, links, (near, far, 0.0))
+            pred["gated_rule"] = matched_rule(rows, probs, gate)
             revised = context.rerank(model["distant"], rows, pairs, links)
             pred["cross"] = decode(probs, revised, model["policies"]["reach"])
             tone = [context.polarity_scores(e, vectors, p) for e, p in zip(rows, links)]
@@ -127,7 +134,7 @@ def experiment(parts: tuple, vectors: dict, pairs: dict, cfg: dict, tag: str, de
             (OUT / f"{tag}_{name}_errors.json").write_text(json.dumps(errors, indent=2))
         for group, allowed in groups.items():
             if name in ("pipeline", "last_two", "last_two_rule", "joint", "best_rule",
-                        "best_reach", "pooled", "mini_rule"):
+                        "best_reach", "gated_rule", "pooled", "mini_rule"):
                 subset = [(e, p) for e, p in zip(test, outputs) if e.dialogue in allowed]
                 subrows, subpred = zip(*subset)
                 result["subsets"][group][name] = evaluate(subrows, subpred, spans, cache)[0]
@@ -141,7 +148,8 @@ def experiment(parts: tuple, vectors: dict, pairs: dict, cfg: dict, tag: str, de
                  ("best_reach", "best_rule"), ("best_reach", "last_two_rule"),
                  ("pooled", "best_rule"), ("cross", "best_reach"),
                  ("tone", "best_reach"), ("previous_rule", "target_rule"),
-                 ("best_reach", "no_abstention"),
+                 ("best_reach", "no_abstention"), ("best_reach", "gated_rule"),
+                 ("gated_rule", "best_rule"), ("pooled", "gated_rule"),
                  ("pipeline", "without_distance"), ("pipeline", "without_speaker"),
                  ("pipeline", "without_context")]:
         result["paired_95ci"][a+" minus "+b] = paired_interval(

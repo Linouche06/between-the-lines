@@ -8,7 +8,7 @@ import joblib
 import numpy as np
 
 from models.advanced import select
-from models.baseline import last_two
+from models.baseline import gated_two, last_two
 from models.context import candidates, choose
 from models.utils import word_features
 from src.evaluation import evaluate
@@ -120,6 +120,19 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(m["rows"], 7224)
         self.assertAlmostEqual(m["positive_f1"], 0.641157714, places=7)
 
+    def test_shared_gate(self) -> None:
+        """The gate can withhold all links without changing the predicted emotion."""
+        from models.context import LABELS
+        from src.training import matched_rule
+        example = Example("demo", parse("A: Offer\nB: When?\nA: Yay!"))
+        for score, expected in [(.549, set()), (.55, {1, 2}), (.551, {1, 2})]:
+            probs = np.zeros((1, len(LABELS)))
+            probs[0, LABELS.index("happiness")] = score
+            probs[0, LABELS.index("neutral")] = 1 - score
+            self.assertEqual(matched_rule([example], probs, .55), [("happiness", expected)])
+        self.assertFalse(gated_two(example, "neutral", .99, .55))
+        self.assertEqual(gated_two(Example("x", parse("A: Yes!")), "anger", .8, .55), {0})
+
     def test_policy(self) -> None:
         """A neutral decision or a weak emotion score suppresses every link."""
         values = np.array([.4, .4, .7])
@@ -162,6 +175,9 @@ class ExperimentTests(unittest.TestCase):
         app.selectbox[0].select("Divorce · annotated").run()
         self.assertFalse(app.exception)
         self.assertEqual(len(app.selectbox[1].options), 4)
+        app.radio[1].set_value("Gated rule").run()
+        self.assertFalse(app.exception)
+        self.assertIn("Same emotion and", " ".join(c.value for c in app.caption))
 
     def test_interaction(self) -> None:
         """Exercise the slider, alternative window, annotation display and live edit."""

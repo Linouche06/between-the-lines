@@ -20,7 +20,7 @@ jobs:
       - name: Train both protocols and verify numerical results
         run: |
           docker run --no-healthcheck --name experiment -v "$PWD/results:/app/results:ro" nlp-project \
-            sh -c 'python train.py && python tests/check_results.py && python -m src.robustness'
+            sh -c 'python train.py && python -m src.robustness && python tests/check_results.py'
           docker cp experiment:/app/data/processed/results.json results.json
           docker cp experiment:/app/data/processed/robustness.json robustness.json
       - uses: actions/upload-artifact@v5
