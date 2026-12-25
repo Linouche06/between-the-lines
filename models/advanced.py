@@ -6,7 +6,7 @@ from models.utils import classifier, pair_features, word_features
 from src.preprocessing import Example
 
 
-def fit_links(train: list[Example], c: float, variant: str) -> Pipeline:
+def fit_links(train: list[Example], c: float, variant: str, seed: int = 42) -> Pipeline:
     """Joint labels encode both link presence and the linked emotion."""
     rows, labels = [], []
     for e in train:
@@ -24,18 +24,21 @@ def fit_links(train: list[Example], c: float, variant: str) -> Pipeline:
                     label = "cause"
             rows.append(features)
             labels.append(label)
-    return classifier(c).fit(rows, labels)
+    return classifier(c, seed).fit(rows, labels)
 
 
-def fit_spans(train: list[Example]) -> Pipeline:
+def fit_spans(train: list[Example], conditioned: bool = False, seed: int = 42) -> Pipeline:
     """Learn which tokens belong to the annotated phrase in a causal turn."""
     rows, labels = [], []
     for e in train:
         for i, gold in e.evidence.items():
-            features = word_features(e.turns[i][1], i == len(e.turns) - 1)
+            target = e.turns[-1][1] if conditioned else None
+            features = word_features(e.turns[i][1], i == len(e.turns) - 1, target)
             rows.extend(features)
             labels.extend(j in gold for j in range(len(features)))
-    return classifier(1.0).fit(rows, labels)
+    model = classifier(1.0, seed).fit(rows, labels)
+    model.conditioned = conditioned
+    return model
 
 
 def scores(model: Pipeline, examples: list[Example], emotions: list[str],

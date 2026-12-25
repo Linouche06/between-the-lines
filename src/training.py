@@ -1,72 +1,163 @@
-"""Choose settings using validation data and compare on the held-out split."""
+"""Fit the original and overlap-controlled models, then score fixed predictions."""
+import csv
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
 import joblib
 from sklearn.metrics import f1_score
 
-from models.advanced import fit_links, fit_spans, scores, select
-from models.baseline import fit_emotions, position
-from src.evaluation import evaluate, pair_score, paired_interval
+from models import context
+from models.advanced import fit_spans, scores, select
+from models.baseline import last_two, position
+from models.encoder import embeddings, pair_vectors
+from src.evaluation import evaluate, paired_interval, pair_score
 from src.preprocessing import load
+from src.selection import decode, fit_lexical, fit_neural, policies, tune_spans
+from src.splits import conversations, decontaminate, overlaps, unique
+
+OUT = Path("data/processed")
+
+
+def fold_one() -> dict:
+    """Reproduce the binary rule on the supplied-emotion CSV, preserving repeated rows."""
+    actual, predicted = [], []
+    with Path("data/raw/fold1.csv").open() as file:
+        for row in csv.DictReader(file):
+            target, source = map(int, re.findall(r"utt_(\d+)", row["id"]))
+            predicted.append(int(0 <= target - source < 2))
+            actual.append(int(row["labels"]))
+    return dict(rows=len(actual), positives=sum(actual), proposed=sum(predicted),
+                positive_f1=f1_score(actual, predicted))
+
+
+def fit(train: list, valid: list, vectors: dict, pairs: dict, cfg: dict, demo: bool) -> tuple:
+    """Learn the heads from train, leaving test labels out of model selection."""
+    log = {}
+    model = fit_lexical(train, valid, cfg, log, demo)
+    heads = fit_neural(train, valid, vectors, model["emotion"][0], cfg, log)
+    ranker = context.fit_ranker(train, vectors, cfg["seed"])
+    probs = context.probabilities(heads["best"], valid, vectors)
+    links = context.link_scores(ranker, valid, vectors)
+    model.update(heads=heads, ranker=ranker, policies=policies(valid, probs, links, cfg, log),
+                 spans=fit_spans(train, False, cfg["seed"]),
+                 conditioned=fit_spans(train, True, cfg["seed"]))
+    tune_spans(model["conditioned"], valid, log)
+    if not demo:
+        model["distant"] = context.fit_distant(train, pairs, cfg["seed"])
+    model["links"], model["threshold"] = model["pipeline"]
+    return model, log
+
+
+def rules(rows: list, labels: list) -> list:
+    """Keep the same two-position rule for all emotion classifiers."""
+    return [(str(y), last_two(e, y)) for e, y in zip(rows, labels, strict=True)]
+
+
+def predict_all(model: dict, rows: list, vectors: dict, pairs: dict, cfg: dict) -> tuple:
+    """Separate validation choices, test comparisons and supplied-label diagnostics."""
+    target = model["emotion"].predict([e.turns[-1][1] for e in rows])
+    pred = {"last_two_rule": rules(rows, target)}
+    for offset, name in enumerate(["current", "previous"]):
+        pred[name] = [(str(y), position(e, y, offset)) for e, y in zip(rows, target)]
+    for variant in ["pipeline", "joint", "speaker", "distance", "context"]:
+        clf, threshold = model[variant]
+        values = scores(clf, rows, target, variant)
+        key = variant if variant in ("pipeline", "joint") else "without_" + variant
+        pred[key] = [select(y, p, threshold, variant) for y, p in values]
+    pred["last_two"] = [(y, ids & last_two(e, y)) for e, (y, ids) in zip(rows, pred["pipeline"])]
+    gold = [e.emotion for e in rows]
+    oracle = scores(model["links"], rows, gold, "pipeline")
+    pred["gold_pipeline"] = [select(y, p, model["threshold"], "pipeline") for y, p in oracle]
+    pred["gold_rule"] = rules(rows, gold)
+    pred["gold_sources"] = [(e.emotion, set(e.evidence)) for e in rows]
+    links = context.link_scores(model["ranker"], rows, vectors)
+    for name, head in model["heads"].items():
+        probs = context.probabilities(head, rows, vectors)
+        pred[name + "_rule"] = rules(rows, context.labels(probs))
+        pred[name + "_reach"] = decode(probs, links, model["policies"]["reach"])
+        if name == "best":
+            near, far, _ = model["policies"]["reach"]
+            pred["no_abstention"] = decode(probs, links, (near, far, 0.0))
+            revised = context.rerank(model["distant"], rows, pairs, links)
+            pred["cross"] = decode(probs, revised, model["policies"]["reach"])
+            tone = [context.polarity_scores(e, vectors, p) for e, p in zip(rows, links)]
+            pred["tone"] = decode(probs, tone, model["policies"]["reach"])
+            pred["pooled"] = decode(probs, links, model["policies"]["pooled"])
+    shuffles = []
+    for seed in range(cfg["seed"], cfg["seed"] + 5):
+        probs = context.probabilities(model["heads"]["previous"], rows, vectors, seed)
+        shuffled = rules(rows, context.labels(probs))
+        shuffles.append(pair_score(rows, shuffled))
+    return pred, shuffles
+
+
+def experiment(parts: tuple, vectors: dict, pairs: dict, cfg: dict, tag: str, demo: bool = False) -> dict:
+    """Evaluate one complete training protocol using a common ordered test population."""
+    train, valid, test = parts
+    model, log = fit(train, valid, vectors, pairs, cfg, demo)
+    if tag == "clean":
+        joblib.dump(model, "models/pipeline.joblib", compress=3)
+    if demo:
+        return {}
+    predictions, shuffles = predict_all(model, test, vectors, pairs, cfg)
+    result = {"sizes": [[len(conversations(r)), len(r)] for r in parts],
+              "C": model["C"], "validation": log, "policies": model["policies"],
+              "best": [model["heads"]["best"][k] for k in ("weight", "blend")],
+              "shuffled_pair_f1": shuffles, "models": {}, "errors": {}}
+    ids = overlaps(train, test)[0]
+    exact = set(conversations(train).values())
+    histories = conversations(test)
+    clean_ids = {e.dialogue for e in unique(test)}
+    groups = {"unique": clean_ids}
+    if tag == "official":
+        groups.update(no_overlap=set(histories)-ids,
+                      no_exact={k for k, h in histories.items() if h not in exact})
+        result["overlap_ids"] = sorted(ids)
+    result["subsets"] = {name: {} for name in groups}
+    counts, cache = {}, {}
+    for name, outputs in predictions.items():
+        use_new = name.endswith(("_reach", "_rule")) and name not in ("last_two_rule", "gold_rule")
+        spans = model["conditioned" if use_new or name in ("pooled", "tone", "cross", "no_abstention") else "spans"]
+        metrics, counts[name], errors = evaluate(test, outputs, spans, cache)
+        result["models"][name] = metrics
+        if name in ("pipeline", "best_reach"):
+            result["errors"][name] = Counter(r["category"] for r in errors)
+            (OUT / f"{tag}_{name}_errors.json").write_text(json.dumps(errors, indent=2))
+        for group, allowed in groups.items():
+            if name in ("pipeline", "last_two", "last_two_rule", "joint", "best_rule",
+                        "best_reach", "pooled", "mini_rule"):
+                subset = [(e, p) for e, p in zip(test, outputs) if e.dialogue in allowed]
+                subrows, subpred = zip(*subset)
+                result["subsets"][group][name] = evaluate(subrows, subpred, spans, cache)[0]
+        print(tag, name, round(metrics["pair_f1"], 4), flush=True)
+    for key in ("gold_sources", "pipeline", "best_reach"):
+        other = model["spans" if key == "best_reach" else "conditioned"]
+        result["models"][key + "_alternate_span"] = evaluate(test, predictions[key], other, cache)[0]
+    result["paired_95ci"] = {}
+    for a, b in [("last_two_rule", "pipeline"), ("last_two_rule", "last_two"),
+                 ("joint", "pipeline"), ("best_rule", "last_two_rule"),
+                 ("best_reach", "best_rule"), ("best_reach", "last_two_rule"),
+                 ("pooled", "best_rule"), ("cross", "best_reach"),
+                 ("tone", "best_reach"), ("previous_rule", "target_rule"),
+                 ("best_reach", "no_abstention"),
+                 ("pipeline", "without_distance"), ("pipeline", "without_speaker"),
+                 ("pipeline", "without_context")]:
+        result["paired_95ci"][a+" minus "+b] = paired_interval(
+            counts[a], counts[b], cfg["bootstrap_samples"], cfg["seed"])
+    return result
 
 
 def run(config: dict, demo_only: bool = False) -> None:
-    """Save the fitted pipeline and, for a full run, the experiment results."""
-    train, valid = load("train"), load("valid")
-    output = Path("data/processed")
-    output.mkdir(exist_ok=True, parents=True)
-    validation = {}
-    for c in config["regularization_C"]:
-        model = fit_emotions(train, c)
-        labels = model.predict([e.turns[-1][1] for e in valid])
-        validation[c] = f1_score([e.emotion for e in valid], labels, average="macro")
-    best_c = max(validation, key=validation.get)
-    emotion = fit_emotions(train, best_c)
-    spans = fit_spans(train)
-    valid_labels = emotion.predict([e.turns[-1][1] for e in valid])
-    results = {"validation_macro_f1": validation, "C": best_c, "thresholds": {}, "models": {}}
-    predictions = {}
+    """Cache frozen vectors once and retrain every supervised head for each protocol."""
+    OUT.mkdir(exist_ok=True, parents=True)
+    data = tuple(load(s) for s in ("train", "valid", "test"))
+    clean = decontaminate(*data)
+    vectors = embeddings([e.turns[-1][1] for part in data for e in part], cache=True)
+    pairs = {} if demo_only else pair_vectors([e for part in data for e in part], cache=True)
+    results = {"clean": experiment(clean, vectors, pairs, config, "clean", demo_only)}
     if not demo_only:
-        test = load("test")
-        labels = emotion.predict([e.turns[-1][1] for e in test])
-        for offset, name in enumerate(["current", "previous"]):
-            predictions[name] = [(str(y), position(e, y, offset)) for e, y in zip(test, labels)]
-
-    for variant in ["pipeline", "joint", "speaker", "distance", "context"]:
-        links = fit_links(train, best_c, variant)
-        dev = scores(links, valid, valid_labels, variant)
-        grid = {}
-        for threshold in config["thresholds"]:
-            pairs = [select(y, p, threshold, variant) for y, p in dev]
-            grid[threshold] = pair_score(valid, pairs)
-        threshold = max(grid, key=grid.get)
-        key = variant if variant in ("pipeline", "joint") else "without_" + variant
-        results["thresholds"][key] = threshold
-        if variant == "pipeline":
-            bundle = dict(emotion=emotion, spans=spans, links=links, threshold=threshold)
-            joblib.dump(bundle, "models/pipeline.joblib", compress=3)
-            if demo_only:
-                return
-        values = scores(links, test, labels, variant)
-        predictions[key] = [select(y, p, threshold, variant) for y, p in values]
-        if variant == "pipeline":
-            predictions["last_two"] = [
-                (y, {i for i in indices if i >= len(e.turns) - 2})
-                for e, (y, indices) in zip(test, predictions[key])
-            ]
-
-    counts = {}
-    for name, pairs in predictions.items():
-        metrics, counts[name], errors = evaluate(test, pairs, spans)
-        results["models"][name] = metrics
-        print(name, "pair F1", round(metrics["pair_f1"], 4))
-        if name == "pipeline":
-            results["errors"] = Counter(row["category"] for row in errors)
-            (output / "errors.json").write_text(json.dumps(errors, indent=2))
-    results["pipeline_minus_other_95ci"] = {
-        name: paired_interval(counts["pipeline"], matrix, config["bootstrap_samples"], config["seed"])
-        for name, matrix in counts.items() if name != "pipeline"
-    }
-    (output / "results.json").write_text(json.dumps(results, indent=2))
+        results["official"] = experiment(data, vectors, pairs, config, "official")
+        results["fold_one"] = fold_one()
+        (OUT / "results.json").write_text(json.dumps(results, indent=2))

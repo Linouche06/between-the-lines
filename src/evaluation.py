@@ -1,12 +1,13 @@
 """Evaluate predictions on all reactions, including neutral ones."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import numpy as np
-from sklearn.metrics import f1_score
+from sklearn.metrics import confusion_matrix, f1_score
 from sklearn.pipeline import Pipeline
 
 from src.inference import extract
-from src.preprocessing import Example
+from src.preprocessing import Example, tokens
+from src.splits import conversations
 
 Prediction = tuple[str, set[int]]
 
@@ -24,10 +25,16 @@ def pair_score(examples: list[Example], predictions: list[Prediction]) -> float:
 
 
 def evaluate(examples: list[Example], predictions: list[Prediction],
-             spans: Pipeline) -> tuple[dict, np.ndarray, list[dict]]:
+             spans: Pipeline, cache: dict | None = None) -> tuple[dict, np.ndarray, list[dict]]:
     """Count links, token matches, distance-specific recall and case-level errors."""
     counts = defaultdict(lambda: np.zeros(3, dtype=int))
     errors = []
+    if cache is None:
+        cache = {}
+    groups = conversations(examples)
+    detail = Counter()
+    gap_counts = np.zeros((3, 3), dtype=int)
+    whole_hits = whole_out = 0
     by_gap = np.zeros((3, 2), dtype=int)
     weighted = np.zeros(3)
     hits = token_hits = tokens_out = tokens_gold = 0
@@ -38,11 +45,30 @@ def evaluate(examples: list[Example], predictions: list[Prediction],
         for column, group in enumerate([common, indices, gold]):
             weighted[column] += sum(min(3, len(e.turns) - i) for i in group)
         hits += len(common)
-        counts[e.dialogue] += [len(common) if label == e.emotion else 0, len(indices), len(gold)]
+        counts[groups[e.dialogue]] += [len(common) if label == e.emotion else 0, len(indices), len(gold)]
         for i in gold:
             gap = min(2, len(e.turns) - 1 - i)
             by_gap[gap] += [int(i in indices), 1]
-        predicted = extract(spans, e, indices)
+        for i in indices | gold:
+            gap = min(2, len(e.turns) - 1 - i)
+            gap_counts[gap] += [i in common and label == e.emotion, i in indices, i in gold]
+        key = (e.dialogue, len(e.turns), id(spans))
+        saved = cache.setdefault(key, {})
+        saved.update(extract(spans, e, indices - saved.keys()))
+        predicted = {i: saved[i] for i in indices}
+        whole_hits += sum(len(e.evidence[i]) for i in common)
+        whole_out += sum(len(tokens(e.turns[i][1])) for i in indices)
+        group = "multi" if len(gold) > 1 else "single" if gold else "no_source"
+        detail[group] += 1
+        detail[group + "_right"] += int(label == e.emotion and indices == gold)
+        detail["explicit"] += bool(gold)
+        detail["exact_positive"] += int(bool(gold) and label == e.emotion and predicted == e.evidence)
+        detail["neutral_alarms"] += int(e.emotion == "neutral" and bool(indices))
+        detail["implicit_only"] += int(e.latent and not gold)
+        detail["implicit_right"] += int(e.latent and not gold and label == e.emotion and not indices)
+        detail["source_errors"] += int(indices != gold)
+        detail["empty_spans"] += sum(not pos for pos in predicted.values())
+        detail["boundary_on_common"] += sum(predicted[i] != e.evidence[i] for i in common)
         tokens_out += sum(map(len, predicted.values()))
         tokens_gold += sum(map(len, e.evidence.values()))
         token_hits += sum(len(predicted[i] & e.evidence[i]) for i in common)
@@ -62,10 +88,24 @@ def evaluate(examples: list[Example], predictions: list[Prediction],
                            gold=e.emotion, predicted=label, gold_turns=sorted(i+1 for i in gold),
                            predicted_turns=sorted(i+1 for i in indices)))
     matrix = np.array(list(counts.values()))
-    _, total_predicted, total_gold = matrix.sum(axis=0)
+    tp, total_predicted, total_gold = matrix.sum(axis=0)
+    gold_labels = [e.emotion for e in examples]
+    predictions_y = [y for y, _ in predictions]
+    classes = sorted(set(gold_labels) | set(predictions_y))
     metrics = {
         "emotion_macro_f1": f1_score([e.emotion for e in examples],
                                      [p[0] for p in predictions], average="macro"),
+        "classes": classes,
+        "per_class": f1_score(gold_labels, predictions_y, labels=classes, average=None,
+                              zero_division=0).tolist(),
+        "confusion": confusion_matrix(gold_labels, predictions_y, labels=classes).tolist(),
+        "pair_counts": matrix.sum(axis=0).tolist(),
+        "pair_precision": tp / max(1, total_predicted),
+        "pair_recall": tp / max(1, total_gold),
+        "gap_counts": gap_counts.tolist(),
+        "far_pair_recall": gap_counts[2, 0] / max(1, gap_counts[2, 2]),
+        "whole_f1": f1(whole_hits, whole_out, tokens_gold),
+        "detail": dict(detail),
         "cause_f1": f1(hits, total_predicted, total_gold),
         "distance_weighted_f1": f1(*weighted),
         "pair_f1": pair_score(examples, predictions),

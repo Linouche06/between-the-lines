@@ -8,3 +8,6 @@ data/raw/*.json
 data/processed/*
 !data/processed/.gitkeep
 models/*.joblib
+data/encoder/
+data/affect/
+data/raw/*.csv

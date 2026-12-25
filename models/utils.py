@@ -6,10 +6,10 @@ from sklearn.pipeline import Pipeline, make_pipeline
 from src.preprocessing import Example, tokens
 
 
-def classifier(c: float) -> Pipeline:
+def classifier(c: float, seed: int = 42) -> Pipeline:
     """Use a sparse logistic model that also works for multiple classes."""
     return make_pipeline(DictVectorizer(), LogisticRegression(
-        C=c, solver="liblinear", random_state=42, max_iter=200
+        C=c, solver="liblinear", random_state=seed, max_iter=200
     ))
 
 
@@ -32,7 +32,7 @@ def pair_features(e: Example, i: int, drop: str = "") -> dict:
     return features
 
 
-def word_features(text: str, same_turn: bool) -> list[dict]:
+def word_features(text: str, same_turn: bool, target: str | None = None) -> list[dict]:
     """Model phrase boundaries using adjacent words and relative position."""
     words = [m.group().lower() for m in tokens(text)]
     rows = []
@@ -40,4 +40,12 @@ def word_features(text: str, same_turn: bool) -> list[dict]:
         rows.append({"word": word, "previous": words[i - 1] if i else "<start>",
                      "next": words[i + 1] if i + 1 < len(words) else "<end>",
                      "self": same_turn, "position": i / len(words)})
+    if target is not None:
+        query = {m.group().lower() for m in tokens(target)}
+        for i, row in enumerate(rows):
+            row["in_target"] = words[i] in query
+            row["shared_word"] = words[i] if words[i] in query else ""
+            row["target_question"] = "?" in query
+            row["last_token"] = i == len(words) - 1
+            row["after_comma"] = "," in words[:i]
     return rows

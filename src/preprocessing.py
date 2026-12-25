@@ -17,6 +17,8 @@ class Example:
     turns: list[Turn]
     emotion: str = ""
     evidence: dict[int, set[int]] = field(default_factory=dict)
+    latent: bool = False
+    offsets: list[tuple[int, int, int]] = field(default_factory=list)
 
 
 def tokens(text: str) -> list[re.Match]:
@@ -38,7 +40,7 @@ def parse(text: str) -> list[Turn]:
 
 
 def load(split: str) -> list[Example]:
-    """Read gold spans. Skip latent markers and references to later turns."""
+    """Read gold spans. Flag latent markers and references to later turns."""
     raw = json.loads(Path(f"data/raw/dailydialog_{split}.json").read_text())
     examples = []
     for name, (dialogue,) in raw.items():
@@ -50,11 +52,15 @@ def load(split: str) -> list[Example]:
             indices = row.get("expanded emotion cause evidence", [])
             spans = row.get("expanded emotion cause span", [])
             for turn, span in zip(indices, spans, strict=True):
-                if turn == "b" or turn > len(history):
+                if turn == "b":
+                    example.latent = True
+                    continue
+                if turn > len(history):
                     continue
                 text = history[turn - 1][1]
                 span = span.strip().lower()
                 start = text.lower().index(span)
+                example.offsets.append((turn - 1, start, start + len(span)))
                 positions = example.evidence.setdefault(turn - 1, set())
                 for i, token in enumerate(tokens(text)):
                     if token.end() > start and token.start() < start + len(span):

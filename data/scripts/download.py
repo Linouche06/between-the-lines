@@ -1,5 +1,6 @@
 """Fetch just the three RECCON-DD annotation files from a fixed revision."""
 from hashlib import sha256
+from http.client import IncompleteRead
 from pathlib import Path
 from time import sleep
 from urllib.error import URLError
@@ -14,13 +15,13 @@ CHECKSUMS = {
 }
 
 
-def fetch(filename: str) -> bytes:
+def fetch(url: str) -> bytes:
     """Retry temporary network failures with a short increasing delay."""
     for delay in (1, 2, 4, 8, 0):
         try:
-            with urlopen(f"{BASE}/{filename}", timeout=60) as response:
+            with urlopen(url, timeout=180) as response:
                 return response.read()
-        except (URLError, TimeoutError):
+        except (URLError, TimeoutError, IncompleteRead, ConnectionError):
             if not delay:
                 raise
             sleep(delay)
@@ -34,7 +35,7 @@ def download() -> None:
         path = folder / f"dailydialog_{split}.json"
         if path.exists() and sha256(path.read_bytes()).hexdigest() == expected:
             continue
-        data = fetch(path.name)
+        data = fetch(f"{BASE}/{path.name}")
         if sha256(data).hexdigest() != expected:
             raise ValueError(f"Unexpected file contents for {path}")
         path.write_bytes(data)
