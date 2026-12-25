@@ -8,11 +8,25 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Train and run tests in Docker
         run: docker build -t nlp-project .
       - name: Verify Streamlit health
         run: |
           docker run -d --name demo -p 127.0.0.1:8501:8501 nlp-project
-          curl --retry 15 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:8501/_stcore/health
+          curl --retry 15 --retry-delay 2 --retry-all-errors -fsS http://127.0.0.1:8501/_stcore/health
       - name: Run full experiment
-        run: docker run --rm nlp-project python train.py
+        run: |
+          docker run --name experiment nlp-project python train.py
+          docker cp experiment:/app/data/processed/results.json results.json
+      - name: Save the tested revision and scores
+        run: git bundle create source.bundle HEAD refs/heads/main
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experiment
+          retention-days: 3
+          path: |
+            results.json
+            source.bundle
