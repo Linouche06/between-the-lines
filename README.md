@@ -98,10 +98,10 @@ streamlit run app.py --server.address=127.0.0.1 --browser.gatherUsageStats=false
 
 Open [localhost](http://127.0.0.1:8501). Enter 1–40 English messages, each on a new line in `Name: message` form. The app accepts at most 5,000 characters. Inference runs locally.
 
-1. Start with **Scholarship**. Compare Context and Both turns, then restrict the available history. Cropping recomputes predictions. It differs from filtering the original links.
+1. Start with **Scholarship**. Compare Context and Both turns. Expand **How were these sources selected?** for scores, cutoffs and decisions, then restrict the available history. Cropping recomputes predictions. It differs from filtering the original links.
 2. Restore full history. Expand **Change one message and compare** and select message 2. Inspect how withdrawing the offer changes the earlier link score.
-3. Try **Cancelled venue** and **Negation**. Compare Pipeline, Context and Tone check. Context may still select the menu on some CPUs. Tone check can suppress it but hurts aggregate F1.
-4. Choose **Watch · annotated** and compare reactions 2–4. Green marks predicted evidence. Amber marks human annotations. Editing the original transcript hides the reference. Changing the threshold is an interactive sensitivity test. Reset it to zero for the fitted policy.
+3. Try **Cancelled venue** and **Negation**. Compare Pipeline, Context and Tone check. Context may still select the menu on some CPUs. The app flags disagreements. Tone check can suppress it but hurts aggregate F1.
+4. Choose **Watch · annotated** and compare reactions 2–4. Green marks predicted evidence. Amber marks human annotations. Editing the original transcript hides the reference. Try **Divorce · annotated** at turn 4 to see why a high link score can still be withheld. Changing the threshold is an interactive sensitivity test. Reset it to zero for the fitted policy.
 
 Scores are uncalibrated. Highlights estimate annotated words and cannot establish intent. Use fictional or consented conversations.
 

@@ -51,7 +51,7 @@ def highlight(text: str, selected: set[int]) -> str:
 
 EXAMPLES["Negation"] = "Alex: I'm not happy at all"
 CASES = {"Watch · annotated": ("te_935", 4), "Welcome · annotated": ("te_665", 4),
-         "Divorce · annotated": ("tr_9708", 2)}
+         "Divorce · annotated": ("tr_9708", 4)}
 
 
 @st.cache_data
@@ -88,7 +88,7 @@ def cards(turns: list, result: dict, start: int, human: bool = False) -> None:
 
 st.set_page_config(page_title="Between the Lines", page_icon="↗", layout="wide")
 st.html("""<style>
-.block-container {max-width:1230px;padding-top:3rem}
+.block-container {max-width:1230px;padding-top:4.75rem}
 h1 {letter-spacing:-.045em} h3 {letter-spacing:-.025em}
 .eyebrow {color:#15867d;letter-spacing:.14em;font-size:.76rem;font-weight:750}
 .turn {padding:12px 16px;margin-bottom:7px;border-left:3px solid #91a5b5;
@@ -139,11 +139,33 @@ with right:
     focus = st.radio("Inspect a model", names, index=0, horizontal=True)
     output = results[focus]
     score = output["confidence"]
-    st.subheader(output["emotion"].title() + (f"  ·  {score:.0%}" if score is not None else ""))
-    if not output["spans"]:
-        st.info("Neutral prediction suppresses all links." if output["emotion"] == "neutral"
-                else "No evidence selected. This can reflect uncertainty or an unstated cause.")
+    st.subheader(output["emotion"].title() + (f"  ·  score {score:.2f}" if score is not None else ""))
+    if output["emotion"] == "neutral":
+        st.info("No link survived." if focus == "Joint" else "Neutral prediction suppresses all links.")
+    elif focus in ("Context", "Tone check") and score < minimum:
+        st.info(f"Emotion score {score:.3f} is below {minimum:.2f}. All sources are withheld, "
+                "even when individual link scores are high.")
+    elif not output["spans"]:
+        st.info("No source reached its link cutoff. The cause may also be unstated.")
     cards(turns[:target+1], output, start)
+    if focus in ("Context", "Tone check") and output["emotion"] != "neutral":
+        disputed = results["Context"]["spans"].keys() ^ results["Tone check"]["spans"].keys()
+        if disputed:
+            ids = ", ".join(str(i + start + 1) for i in sorted(disputed))
+            st.warning(f"Context and Tone check disagree on source {ids}. "
+                       "Inspect the wording before relying on that link.")
+        with st.expander("How were these sources selected?"):
+            st.caption("Each link must clear its cutoff and the emotion must clear its own gate. "
+                       "The last two messages use the near cutoff. Decisions use unrounded scores.")
+            rows = []
+            for i, value in enumerate(output["links"]):
+                gap = target - start - i
+                cutoff = (near if gap < 2 else far) + shift
+                reason = "Emotion too weak" if score < minimum else (
+                    "Selected" if i in output["spans"] else "Below cutoff")
+                rows.append({"Turn": i + start + 1, "Gap": gap, "Link": f"{value:.4f}",
+                             "Cutoff": f"{cutoff:.2f}", "Decision": reason})
+            st.dataframe(rows, hide_index=True, use_container_width=True)
     size = sum(p.stat().st_size for p in [MODEL, *Path("data").glob("*/model.onnx")])
     st.caption(f"Five methods in {elapsed:.0f} ms · {size/1e6:.1f} MB of weights and fitted models. "
                "Green shows estimated evidence. Greyed turns are inaccessible.")

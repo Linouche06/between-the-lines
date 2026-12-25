@@ -117,6 +117,18 @@ class ExperimentTests(unittest.TestCase):
         negation = compare(model, parse("A: I'm not happy at all"))
         self.assertNotEqual(negation["Context"]["emotion"], "happiness")
 
+    def test_explanation_panel(self) -> None:
+        """Show the actual reasons for each source decision, also on cropped input."""
+        from streamlit.testing.v1 import AppTest
+        app = AppTest.from_file("app.py", default_timeout=45).run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.dataframe[0].value["Turn"].tolist(), [1, 2, 3])
+        app.radio[0].set_value("Previous + reaction").run()
+        self.assertEqual(app.dataframe[0].value["Turn"].tolist(), [2, 3])
+        app.selectbox[0].select("Divorce · annotated").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.selectbox[1].options), 4)
+
     def test_interaction(self) -> None:
         """Exercise the slider, alternative window, annotation display and live edit."""
         from streamlit.testing.v1 import AppTest
